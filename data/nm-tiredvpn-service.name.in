@@ -1,0 +1,12 @@
+[VPN Connection]
+name=tiredvpn
+service=org.freedesktop.NetworkManager.tiredvpn
+program=@LIBEXECDIR@/nm-tiredvpn-service
+supports-multiple-connections=true
+
+[libnm]
+plugin=@PLUGINDIR@/libnm-vpn-plugin-tiredvpn.so
+
+[GNOME]
+properties=@PLUGINDIR@/libnm-vpn-plugin-tiredvpn.so
+supports-external-ui-mode=true

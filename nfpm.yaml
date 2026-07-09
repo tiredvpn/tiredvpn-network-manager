@@ -1,0 +1,62 @@
+# nfpm config for tiredvpn-network-manager .deb / .rpm.
+# Built per-arch by packaging/nfpm-build.sh: it runs `meson install` into
+# pkgroot-${ARCH}/ with prefix=/usr libdir=lib, then nfpm packages that tree.
+name: tiredvpn-network-manager
+arch: ${ARCH}
+platform: linux
+version: ${VERSION}
+version_schema: semver
+section: net
+priority: optional
+maintainer: TiredVPN Contributors <noreply@users.noreply.github.com>
+description: |
+  NetworkManager VPN plugin for TiredVPN.
+  Integrates the DPI-resistant TiredVPN client with NetworkManager: create and
+  bring up tiredvpn tunnels via nmcli, keyfile, or the GNOME/nm-connection-editor
+  GUI. NetworkManager owns addressing, routing and DNS; tiredvpn carries traffic.
+homepage: https://github.com/tiredvpn/tiredvpn-network-manager
+license: GPL-2.0-or-later
+
+depends:
+  - tiredvpn
+  - network-manager
+  - libnm0
+recommends:
+  - network-manager-gnome
+
+overrides:
+  rpm:
+    depends:
+      - tiredvpn
+      - NetworkManager
+      - NetworkManager-libnm
+    recommends:
+      - nm-connection-editor
+
+contents:
+  - src: ./pkgroot-${ARCH}/usr/libexec/nm-tiredvpn-service
+    dst: /usr/libexec/nm-tiredvpn-service
+    file_info: { mode: 0755 }
+  - src: ./pkgroot-${ARCH}/usr/lib/NetworkManager/libnm-vpn-plugin-tiredvpn.so
+    dst: /usr/lib/NetworkManager/libnm-vpn-plugin-tiredvpn.so
+    file_info: { mode: 0644 }
+  - src: ./pkgroot-${ARCH}/usr/lib/NetworkManager/libnm-vpn-plugin-tiredvpn-editor.so
+    dst: /usr/lib/NetworkManager/libnm-vpn-plugin-tiredvpn-editor.so
+    file_info: { mode: 0644 }
+  - src: ./pkgroot-${ARCH}/usr/lib/NetworkManager/VPN/nm-tiredvpn-service.name
+    dst: /usr/lib/NetworkManager/VPN/nm-tiredvpn-service.name
+    file_info: { mode: 0644 }
+  - src: ./pkgroot-${ARCH}/usr/share/dbus-1/system.d/nm-tiredvpn-service.conf
+    dst: /usr/share/dbus-1/system.d/nm-tiredvpn-service.conf
+    file_info: { mode: 0644 }
+  - src: ./pkgroot-${ARCH}/usr/share/tiredvpn-network-manager/nm-tiredvpn-dialog.ui
+    dst: /usr/share/tiredvpn-network-manager/nm-tiredvpn-dialog.ui
+    file_info: { mode: 0644 }
+
+scripts:
+  postinstall: ./packaging/postinstall.sh
+  postremove: ./packaging/postremove.sh
+
+rpm:
+  signature:
+    key_file: ${GPG_KEY_FILE}

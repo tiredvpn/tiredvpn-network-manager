@@ -1,0 +1,7 @@
+/build*/
+/pkgroot*/
+/dist/
+*.o
+*.so
+.claude/
+CLAUDE.local.md

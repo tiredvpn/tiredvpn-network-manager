@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# Build .deb and .rpm for both arches with nfpm from a meson-installed tree.
+# Requires: meson, ninja, nfpm, and (cross) toolchains for the target arch.
+# VERSION must be set in the environment. Native arch only unless a cross file
+# is provided (CI builds arm64 in an arm64 runner/container).
+set -euo pipefail
+
+VERSION="${VERSION:?VERSION env required}"
+ARCHES="${ARCHES:-amd64}"
+mkdir -p dist
+
+for ARCH in $ARCHES; do
+  root="pkgroot-${ARCH}"
+  rm -rf "$root" "build-${ARCH}"
+  # Deterministic layout: prefix=/usr, libdir=lib so plugins land in
+  # /usr/lib/NetworkManager (paths referenced absolutely from the .name file).
+  meson setup "build-${ARCH}" \
+    --prefix=/usr --libdir=lib --libexecdir=libexec \
+    -Dgnome=true
+  meson compile -C "build-${ARCH}"
+  DESTDIR="$(pwd)/${root}" meson install -C "build-${ARCH}"
+
+  ARCH="$ARCH" VERSION="$VERSION" \
+    nfpm package -f nfpm.yaml -p deb -t dist/
+  ARCH="$ARCH" VERSION="$VERSION" \
+    nfpm package -f nfpm.yaml -p rpm -t dist/
+done
+
+echo "built packages:"
+ls -1 dist/

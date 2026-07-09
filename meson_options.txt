@@ -1,0 +1,6 @@
+option('gnome', type: 'boolean', value: true,
+       description: 'Build the GTK3 GUI editor plugin (GNOME / nm-connection-editor)')
+option('tiredvpn_bin', type: 'string', value: '/usr/bin/tiredvpn',
+       description: 'Path to the tiredvpn client binary')
+option('dbus_conf_dir', type: 'string', value: '',
+       description: 'Override D-Bus system.d directory (default: datadir/dbus-1/system.d)')

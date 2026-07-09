@@ -1,0 +1,133 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: GPL-2.0-or-later -->
+<interface>
+  <requires lib="gtk+" version="3.4"/>
+  <object class="GtkBox" id="tiredvpn_vbox">
+    <property name="visible">True</property>
+    <property name="orientation">vertical</property>
+    <property name="spacing">6</property>
+    <property name="border-width">8</property>
+    <child>
+      <object class="GtkGrid" id="grid">
+        <property name="visible">True</property>
+        <property name="row-spacing">6</property>
+        <property name="column-spacing">12</property>
+
+        <!-- Server -->
+        <child>
+          <object class="GtkLabel" id="server_label">
+            <property name="visible">True</property>
+            <property name="label" translatable="yes">_Gateway</property>
+            <property name="use-underline">True</property>
+            <property name="mnemonic-widget">server_entry</property>
+            <property name="xalign">1</property>
+          </object>
+          <packing><property name="left-attach">0</property><property name="top-attach">0</property></packing>
+        </child>
+        <child>
+          <object class="GtkEntry" id="server_entry">
+            <property name="visible">True</property>
+            <property name="hexpand">True</property>
+            <property name="tooltip-text" translatable="yes">Server address as host:port, e.g. vpn.example.com:443</property>
+            <property name="placeholder-text">vpn.example.com:443</property>
+          </object>
+          <packing><property name="left-attach">1</property><property name="top-attach">0</property></packing>
+        </child>
+
+        <!-- Secret -->
+        <child>
+          <object class="GtkLabel" id="secret_label">
+            <property name="visible">True</property>
+            <property name="label" translatable="yes">_Secret</property>
+            <property name="use-underline">True</property>
+            <property name="mnemonic-widget">secret_entry</property>
+            <property name="xalign">1</property>
+          </object>
+          <packing><property name="left-attach">0</property><property name="top-attach">1</property></packing>
+        </child>
+        <child>
+          <object class="GtkEntry" id="secret_entry">
+            <property name="visible">True</property>
+            <property name="hexpand">True</property>
+            <property name="visibility">False</property>
+            <property name="input-purpose">password</property>
+            <property name="tooltip-text" translatable="yes">Shared secret from the server access key</property>
+          </object>
+          <packing><property name="left-attach">1</property><property name="top-attach">1</property></packing>
+        </child>
+        <child>
+          <object class="GtkCheckButton" id="show_password_check">
+            <property name="visible">True</property>
+            <property name="label" translatable="yes">Sho_w secret</property>
+            <property name="use-underline">True</property>
+          </object>
+          <packing><property name="left-attach">1</property><property name="top-attach">2</property></packing>
+        </child>
+
+        <!-- Strategy -->
+        <child>
+          <object class="GtkLabel" id="strategy_label">
+            <property name="visible">True</property>
+            <property name="label" translatable="yes">Strate_gy</property>
+            <property name="use-underline">True</property>
+            <property name="mnemonic-widget">strategy_entry</property>
+            <property name="xalign">1</property>
+          </object>
+          <packing><property name="left-attach">0</property><property name="top-attach">3</property></packing>
+        </child>
+        <child>
+          <object class="GtkEntry" id="strategy_entry">
+            <property name="visible">True</property>
+            <property name="hexpand">True</property>
+            <property name="tooltip-text" translatable="yes">Force a transport strategy, or leave empty for automatic selection</property>
+            <property name="placeholder-text" translatable="yes">auto</property>
+          </object>
+          <packing><property name="left-attach">1</property><property name="top-attach">3</property></packing>
+        </child>
+
+        <!-- Routes -->
+        <child>
+          <object class="GtkLabel" id="routes_label">
+            <property name="visible">True</property>
+            <property name="label" translatable="yes">_Routes</property>
+            <property name="use-underline">True</property>
+            <property name="mnemonic-widget">routes_entry</property>
+            <property name="xalign">1</property>
+          </object>
+          <packing><property name="left-attach">0</property><property name="top-attach">4</property></packing>
+        </child>
+        <child>
+          <object class="GtkEntry" id="routes_entry">
+            <property name="visible">True</property>
+            <property name="hexpand">True</property>
+            <property name="tooltip-text" translatable="yes">Comma-separated CIDRs to route via the tunnel. Empty = full tunnel (0.0.0.0/0)</property>
+            <property name="placeholder-text">0.0.0.0/0</property>
+          </object>
+          <packing><property name="left-attach">1</property><property name="top-attach">4</property></packing>
+        </child>
+
+        <!-- MTU -->
+        <child>
+          <object class="GtkLabel" id="mtu_label">
+            <property name="visible">True</property>
+            <property name="label" translatable="yes">_MTU</property>
+            <property name="use-underline">True</property>
+            <property name="mnemonic-widget">mtu_entry</property>
+            <property name="xalign">1</property>
+          </object>
+          <packing><property name="left-attach">0</property><property name="top-attach">5</property></packing>
+        </child>
+        <child>
+          <object class="GtkEntry" id="mtu_entry">
+            <property name="visible">True</property>
+            <property name="hexpand">True</property>
+            <property name="tooltip-text" translatable="yes">Tunnel MTU (1280-9000). Empty = 1400</property>
+            <property name="placeholder-text">1400</property>
+          </object>
+          <packing><property name="left-attach">1</property><property name="top-attach">5</property></packing>
+        </child>
+
+      </object>
+    </child>
+  </object>
+</interface>
