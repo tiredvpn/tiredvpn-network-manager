@@ -20,6 +20,11 @@ for ARCH in $ARCHES; do
   meson compile -C "build-${ARCH}"
   DESTDIR="$(pwd)/${root}" meson install -C "build-${ARCH}"
 
+  # nfpm does NOT expand env vars inside contents.src, so stage the per-arch
+  # tree into a fixed ./pkgroot that nfpm.yaml references literally.
+  rm -rf pkgroot
+  cp -a "$root" pkgroot
+
   ARCH="$ARCH" VERSION="$VERSION" \
     nfpm package -f nfpm.yaml -p deb -t dist/
   ARCH="$ARCH" VERSION="$VERSION" \

@@ -29,7 +29,9 @@
 /* Defaults. */
 #define NM_TIREDVPN_DEFAULT_MTU     1400
 #define NM_TIREDVPN_DEFAULT_ROUTES  "0.0.0.0/0"
-#define NM_TIREDVPN_DEFAULT_TUN     "tiredvpn0"
+/* "%d" lets the kernel pick the first free index (tiredvpn0, tiredvpn1, ...) so
+ * the plugin never collides with a manually-run client or a second tunnel. */
+#define NM_TIREDVPN_DEFAULT_TUN     "tiredvpn%d"
 #define NM_TIREDVPN_LOCAL_IP        "10.8.0.2"
 #define NM_TIREDVPN_PEER_IP         "10.8.0.1"
 #define NM_TIREDVPN_LOCAL_PREFIX    24

@@ -17,6 +17,7 @@
 #include <fcntl.h>
 #include <linux/if.h>
 #include <linux/if_tun.h>
+#include <netdb.h>
 #include <signal.h>
 #include <string.h>
 #include <sys/ioctl.h>
@@ -106,9 +107,31 @@ child_setup (gpointer user_data)
 
 /*****************************************************************************/
 
+/* Resolve "host:port" to the first IPv4 address (network byte order). Returns 0
+ * on failure. NM needs the external gateway to install the server-bypass route. */
+static guint32
+resolve_gateway (const char *server)
+{
+	g_autofree char *host = NULL;
+	const char *colon;
+	struct addrinfo hints, *res = NULL;
+	guint32 addr = 0;
+
+	colon = strrchr (server, ':');
+	host = colon ? g_strndup (server, colon - server) : g_strdup (server);
+
+	memset (&hints, 0, sizeof (hints));
+	hints.ai_family = AF_INET;
+	if (getaddrinfo (host, NULL, &hints, &res) == 0 && res) {
+		addr = ((struct sockaddr_in *) res->ai_addr)->sin_addr.s_addr;
+		freeaddrinfo (res);
+	}
+	return addr;
+}
+
 /* Build and push the NM interface config so NM owns address/routes/DNS. */
 static void
-send_ip4_config (NMTiredvpnPlugin *self)
+send_ip4_config (NMTiredvpnPlugin *self, guint32 gateway)
 {
 	NMTiredvpnPluginPrivate *priv = NM_TIREDVPN_PLUGIN_GET_PRIVATE (self);
 	GVariantBuilder cfg, ip4;
@@ -117,8 +140,11 @@ send_ip4_config (NMTiredvpnPlugin *self)
 	inet_pton (AF_INET, NM_TIREDVPN_LOCAL_IP, &addr);
 	inet_pton (AF_INET, NM_TIREDVPN_PEER_IP, &ptp);
 
-	/* Generic config: device + MTU + we provide IPv4. */
+	/* Generic config: external gateway (server IP), device, we provide IPv4.
+	 * NM reads the gateway from THIS dict, not the ip4 dict. */
 	g_variant_builder_init (&cfg, G_VARIANT_TYPE_VARDICT);
+	g_variant_builder_add (&cfg, "{sv}", NM_VPN_PLUGIN_CONFIG_EXT_GATEWAY,
+	                       g_variant_new_uint32 (gateway));
 	g_variant_builder_add (&cfg, "{sv}", NM_VPN_PLUGIN_CONFIG_TUNDEV,
 	                       g_variant_new_string (priv->tun_name));
 	g_variant_builder_add (&cfg, "{sv}", NM_VPN_PLUGIN_CONFIG_HAS_IP4,
@@ -226,6 +252,8 @@ real_connect (NMVpnServicePlugin *plugin, NMConnection *connection, GError **err
 	g_ptr_array_add (argv, g_strdup ("-android"));         /* host owns the interface */
 	g_ptr_array_add (argv, g_strdup ("-tun-fd"));
 	g_ptr_array_add (argv, g_strdup_printf ("%d", priv->tun_fd));
+	g_ptr_array_add (argv, g_strdup ("-tun-name"));
+	g_ptr_array_add (argv, g_strdup (priv->tun_name)); /* kernel-assigned name */
 	g_ptr_array_add (argv, g_strdup ("-server"));
 	g_ptr_array_add (argv, g_strdup (server));
 	g_ptr_array_add (argv, g_strdup ("-tun-mtu"));
@@ -250,7 +278,7 @@ real_connect (NMVpnServicePlugin *plugin, NMConnection *connection, GError **err
 	priv->child_watch = g_child_watch_add (priv->child_pid, child_exited, self);
 
 	/* 4. NM owns addressing/routing/DNS. */
-	send_ip4_config (self);
+	send_ip4_config (self, resolve_gateway (server));
 	return TRUE;
 }
 
