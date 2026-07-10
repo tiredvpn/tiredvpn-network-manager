@@ -34,12 +34,20 @@
 /*****************************************************************************/
 
 typedef struct {
-	int      tun_fd;      /* fd of the TUN device we handed to tiredvpn  */
-	char    *tun_name;    /* actual device name                          */
-	GPid     child_pid;   /* tiredvpn client process                     */
-	guint    child_watch; /* g_child_watch source id                     */
-	gboolean connected;
+	int         tun_fd;         /* fd of the TUN device we handed to tiredvpn  */
+	char       *tun_name;       /* actual device name                          */
+	GPid        child_pid;      /* tiredvpn client process                     */
+	guint       child_watch;    /* g_child_watch source id                     */
+	GIOChannel *err_chan;       /* child stderr, watched for the ready marker  */
+	guint       err_watch;      /* stderr watch source id                      */
+	guint       connect_timeout;/* readiness deadline source id                */
+	guint32     gateway;        /* resolved server IP (network byte order)     */
+	gboolean    reported;       /* TRUE once we sent Ip4Config to NM           */
 } NMTiredvpnPluginPrivate;
+
+/* How long to wait for the client to report the tunnel is up before failing.
+ * Kept under NetworkManager's own VPN start timeout. */
+#define NM_TIREDVPN_CONNECT_TIMEOUT_SEC 45
 
 typedef struct {
 	NMVpnServicePlugin parent;
@@ -62,6 +70,8 @@ G_DEFINE_TYPE_WITH_PRIVATE (NMTiredvpnPlugin, nm_tiredvpn_plugin, NM_TYPE_VPN_SE
 
 static G_DEFINE_QUARK (nm-tiredvpn-error-quark, nm_tiredvpn_error);
 #define NM_TIREDVPN_ERROR (nm_tiredvpn_error_quark ())
+
+static void child_teardown (NMTiredvpnPlugin *self);
 
 /*****************************************************************************/
 
@@ -129,15 +139,16 @@ resolve_gateway (const char *server)
 	return addr;
 }
 
-/* Build and push the NM interface config so NM owns address/routes/DNS. */
+/* Build and push the NM interface config so NM owns address/routes/DNS.
+ * @local is the tunnel address the server assigned us (network byte order). */
 static void
-send_ip4_config (NMTiredvpnPlugin *self, guint32 gateway)
+send_ip4_config (NMTiredvpnPlugin *self, guint32 local, guint32 gateway)
 {
 	NMTiredvpnPluginPrivate *priv = NM_TIREDVPN_PLUGIN_GET_PRIVATE (self);
 	GVariantBuilder cfg, ip4;
 	struct in_addr addr, ptp;
 
-	inet_pton (AF_INET, NM_TIREDVPN_LOCAL_IP, &addr);
+	addr.s_addr = local;
 	inet_pton (AF_INET, NM_TIREDVPN_PEER_IP, &ptp);
 
 	/* Generic config: external gateway (server IP), device, we provide IPv4.
@@ -165,7 +176,98 @@ send_ip4_config (NMTiredvpnPlugin *self, guint32 gateway)
 	nm_vpn_service_plugin_set_ip4_config (NM_VPN_SERVICE_PLUGIN (self),
 	                                      g_variant_builder_end (&ip4));
 
-	priv->connected = TRUE;
+	priv->reported = TRUE;
+}
+
+/* Parse the client's readiness log line and, once seen, report config to NM.
+ * The client (internal/tun/vpn.go) logs, on a live tunnel:
+ *   "VPN connected via <strat> (server IP: <ip>, assigned IP: <a.b.c.d>)"
+ * We hold NM in the "starting" state until then, so NM never configures the
+ * interface for a tunnel that has not actually come up. */
+static gboolean
+handle_ready_line (NMTiredvpnPlugin *self, const char *line)
+{
+	NMTiredvpnPluginPrivate *priv = NM_TIREDVPN_PLUGIN_GET_PRIVATE (self);
+	const char *marker = "assigned IP: ";
+	const char *p;
+	char ipbuf[INET_ADDRSTRLEN];
+	struct in_addr local;
+	guint i = 0;
+
+	if (priv->reported)
+		return FALSE;
+	if (!strstr (line, "VPN connected via "))
+		return FALSE;
+	p = strstr (line, marker);
+	if (!p)
+		return FALSE;
+	p += strlen (marker);
+	while (p[i] && (g_ascii_isdigit (p[i]) || p[i] == '.') && i < sizeof (ipbuf) - 1) {
+		ipbuf[i] = p[i];
+		i++;
+	}
+	ipbuf[i] = '\0';
+	if (inet_pton (AF_INET, ipbuf, &local) != 1)
+		return FALSE;
+
+	if (priv->connect_timeout) {
+		g_source_remove (priv->connect_timeout);
+		priv->connect_timeout = 0;
+	}
+	g_message ("tunnel up, assigned IP %s; reporting config to NetworkManager", ipbuf);
+	send_ip4_config (self, local.s_addr, priv->gateway);
+	return TRUE;
+}
+
+/* stderr line reader: drives readiness, then keeps draining so the child never
+ * blocks on a full pipe. */
+static gboolean
+on_child_stderr (GIOChannel *chan, GIOCondition cond, gpointer user_data)
+{
+	NMTiredvpnPlugin *self = user_data;
+
+	if (cond & G_IO_IN) {
+		/* Drain every buffered line; the channel is non-blocking so read_line
+		 * returns AGAIN once no complete line remains. */
+		for (;;) {
+			g_autofree char *line = NULL;
+			gsize len = 0;
+			GIOStatus st = g_io_channel_read_line (chan, &line, &len, NULL, NULL);
+
+			if (st == G_IO_STATUS_NORMAL && line)
+				handle_ready_line (self, line);
+			else if (st == G_IO_STATUS_EOF)
+				goto closed;
+			else
+				break; /* AGAIN or ERROR */
+		}
+	}
+	if (cond & (G_IO_HUP | G_IO_ERR))
+		goto closed;
+	return TRUE;
+
+closed:
+	NM_TIREDVPN_PLUGIN_GET_PRIVATE (self)->err_watch = 0;
+	return FALSE;
+}
+
+/* Readiness deadline: if the client never reports a live tunnel, fail cleanly. */
+static gboolean
+connect_timed_out (gpointer user_data)
+{
+	NMTiredvpnPlugin *self = user_data;
+	NMTiredvpnPluginPrivate *priv = NM_TIREDVPN_PLUGIN_GET_PRIVATE (self);
+
+	priv->connect_timeout = 0;
+	if (priv->reported)
+		return G_SOURCE_REMOVE;
+
+	g_warning ("tunnel did not come up within %ds; failing",
+	           NM_TIREDVPN_CONNECT_TIMEOUT_SEC);
+	child_teardown (self);
+	nm_vpn_service_plugin_failure (NM_VPN_SERVICE_PLUGIN (self),
+	                               NM_VPN_PLUGIN_FAILURE_CONNECT_FAILED);
+	return G_SOURCE_REMOVE;
 }
 
 /*****************************************************************************/
@@ -175,6 +277,15 @@ child_teardown (NMTiredvpnPlugin *self)
 {
 	NMTiredvpnPluginPrivate *priv = NM_TIREDVPN_PLUGIN_GET_PRIVATE (self);
 
+	if (priv->connect_timeout) {
+		g_source_remove (priv->connect_timeout);
+		priv->connect_timeout = 0;
+	}
+	if (priv->err_watch) {
+		g_source_remove (priv->err_watch);
+		priv->err_watch = 0;
+	}
+	g_clear_pointer (&priv->err_chan, g_io_channel_unref);
 	if (priv->child_watch) {
 		g_source_remove (priv->child_watch);
 		priv->child_watch = 0;
@@ -189,7 +300,7 @@ child_teardown (NMTiredvpnPlugin *self)
 		priv->tun_fd = -1;
 	}
 	g_clear_pointer (&priv->tun_name, g_free);
-	priv->connected = FALSE;
+	priv->reported = FALSE;
 }
 
 static void
@@ -220,6 +331,7 @@ real_connect (NMVpnServicePlugin *plugin, NMConnection *connection, GError **err
 	g_autoptr (GPtrArray) argv = NULL;
 	g_auto (GStrv) envp = NULL;
 	int mtu = NM_TIREDVPN_DEFAULT_MTU;
+	int stderr_fd = -1;
 
 	s_vpn = nm_connection_get_setting_vpn (connection);
 	if (!s_vpn) {
@@ -268,17 +380,31 @@ real_connect (NMVpnServicePlugin *plugin, NMConnection *connection, GError **err
 	envp = g_get_environ ();
 	envp = g_environ_setenv (envp, "TIREDVPN_SECRET", secret ? secret : "", TRUE);
 
-	if (!g_spawn_async (NULL, (char **) argv->pdata, envp,
-	                    G_SPAWN_DO_NOT_REAP_CHILD | G_SPAWN_LEAVE_DESCRIPTORS_OPEN,
-	                    child_setup, GINT_TO_POINTER (priv->tun_fd),
-	                    &priv->child_pid, error)) {
+	/* Capture the client's stderr so we can watch for its readiness marker.
+	 * NM stays in "starting" until then (no optimistic config). */
+	priv->gateway = resolve_gateway (server);
+	if (!g_spawn_async_with_pipes (NULL, (char **) argv->pdata, envp,
+	                               G_SPAWN_DO_NOT_REAP_CHILD | G_SPAWN_LEAVE_DESCRIPTORS_OPEN,
+	                               child_setup, GINT_TO_POINTER (priv->tun_fd),
+	                               &priv->child_pid,
+	                               NULL, NULL, &stderr_fd, error)) {
 		child_teardown (self);
 		return FALSE;
 	}
 	priv->child_watch = g_child_watch_add (priv->child_pid, child_exited, self);
 
-	/* 4. NM owns addressing/routing/DNS. */
-	send_ip4_config (self, resolve_gateway (server));
+	priv->err_chan = g_io_channel_unix_new (stderr_fd);
+	g_io_channel_set_close_on_unref (priv->err_chan, TRUE);
+	g_io_channel_set_flags (priv->err_chan, G_IO_FLAG_NONBLOCK, NULL);
+	g_io_channel_set_encoding (priv->err_chan, NULL, NULL);
+	priv->err_watch = g_io_add_watch (priv->err_chan,
+	                                  G_IO_IN | G_IO_HUP | G_IO_ERR,
+	                                  on_child_stderr, self);
+
+	/* 4. Report config only once the tunnel is actually up (see on_child_stderr);
+	 * fail if that never happens. */
+	priv->connect_timeout = g_timeout_add_seconds (NM_TIREDVPN_CONNECT_TIMEOUT_SEC,
+	                                                connect_timed_out, self);
 	return TRUE;
 }
 
