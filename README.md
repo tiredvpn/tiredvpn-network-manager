@@ -25,8 +25,36 @@ Three parts:
 
 ## Install
 
-If you already added the TiredVPN repository (via `install.sh`), the package is
-there too:
+The package lives in the same TiredVPN repository as the main client. If you
+already added it (via `install.sh`), skip to the install command.
+
+### Add the repository
+
+Debian/Ubuntu:
+
+```bash
+curl -fsSL https://tiredvpn.github.io/tiredvpn/gpg.key \
+  | sudo gpg --dearmor -o /usr/share/keyrings/tiredvpn-archive-keyring.gpg
+echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/tiredvpn-archive-keyring.gpg] https://tiredvpn.github.io/tiredvpn/apt stable main" \
+  | sudo tee /etc/apt/sources.list.d/tiredvpn.list
+sudo apt-get update
+```
+
+Fedora/RHEL:
+
+```bash
+sudo tee /etc/yum.repos.d/tiredvpn.repo >/dev/null <<'EOF'
+[tiredvpn]
+name=TiredVPN
+baseurl=https://tiredvpn.github.io/tiredvpn/rpm/$basearch
+enabled=1
+gpgcheck=1
+repo_gpgcheck=1
+gpgkey=https://tiredvpn.github.io/tiredvpn/gpg.key
+EOF
+```
+
+### Install the package
 
 ```bash
 sudo apt install tiredvpn-network-manager      # Debian/Ubuntu
