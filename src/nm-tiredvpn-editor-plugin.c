@@ -54,16 +54,15 @@ get_editor (NMVpnEditorPlugin *plugin, NMConnection *connection, GError **error)
 	NMVpnEditor *(*factory) (NMVpnEditorPlugin *, NMConnection *, GError **);
 	g_autofree char *path = NULL;
 
-	/* dlopen the GTK editor. Kept separate so nmcli never pulls GTK.
-	 * Try the absolute install path first, then a bare name (dev/search-path). */
-#ifdef PLUGINDIR
-	path = g_build_filename (PLUGINDIR, TIREDVPN_EDITOR_SO, NULL);
+	/* GTK3 and GTK4 cannot coexist. Probe the host without linking either. */
+	GModule *host = g_module_open (NULL, 0);
+	gpointer symbol = NULL;
+	gboolean gtk4 = host && g_module_symbol (host, "gtk_window_set_child", &symbol);
+	if (host)
+		g_module_close (host);
+	path = g_build_filename (PLUGINDIR, gtk4 ? "libnm-gtk4-vpn-plugin-tiredvpn-editor.so"
+	                                        : TIREDVPN_EDITOR_SO, NULL);
 	module = g_module_open (path, G_MODULE_BIND_LAZY | G_MODULE_BIND_LOCAL);
-#else
-	module = NULL;
-#endif
-	if (!module)
-		module = g_module_open (TIREDVPN_EDITOR_SO, G_MODULE_BIND_LAZY | G_MODULE_BIND_LOCAL);
 	if (!module) {
 		g_set_error (error, NM_VPN_PLUGIN_ERROR, NM_VPN_PLUGIN_ERROR_FAILED,
 		             "could not load VPN GUI editor: %s", g_module_error ());
@@ -161,8 +160,18 @@ export_to_file (NMVpnEditorPlugin *plugin, const char *path,
 	strategy = nm_setting_vpn_get_data_item (s_vpn, NM_TIREDVPN_KEY_STRATEGY);
 	secret   = nm_setting_vpn_get_secret (s_vpn, NM_TIREDVPN_KEY_SECRET);
 
+	if (!g_strcmp0 (server, "megaunit")) {
+		g_set_error_literal (error, NM_VPN_PLUGIN_ERROR, NM_VPN_PLUGIN_ERROR_FAILED,
+		                     "System Megaunit profiles cannot be exported as a server URI");
+		return FALSE;
+	}
+	if (!secret || !*secret) {
+		g_set_error_literal (error, NM_VPN_PLUGIN_ERROR, NM_VPN_PLUGIN_ERROR_FAILED,
+		                     "Cannot export without a shared secret");
+		return FALSE;
+	}
 	uri = tiredvpn_uri_build (server, secret, strategy);
-	return g_file_set_contents (path, uri, -1, error);
+	return g_file_set_contents_full (path, uri, -1, G_FILE_SET_CONTENTS_CONSISTENT, 0600, error);
 }
 
 static char *

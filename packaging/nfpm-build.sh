@@ -14,7 +14,8 @@ for ARCH in $ARCHES; do
   rm -rf "$root" "build-${ARCH}"
   # Deterministic layout: prefix=/usr, libdir=lib so plugins land in
   # /usr/lib/NetworkManager (paths referenced absolutely from the .name file).
-  meson setup "build-${ARCH}" \
+  CFLAGS="${CFLAGS:-} -ffile-prefix-map=$PWD=." \
+    meson setup "build-${ARCH}" --buildtype=release --strip \
     --prefix=/usr --libdir=lib --libexecdir=libexec \
     -Dgnome=true
   meson compile -C "build-${ARCH}"
@@ -30,6 +31,8 @@ for ARCH in $ARCHES; do
   ARCH="$ARCH" VERSION="$VERSION" \
     nfpm package -f nfpm.yaml -p rpm -t dist/
 done
+
+bash packaging/check-packages.sh dist/*.deb dist/*.rpm
 
 echo "built packages:"
 ls -1 dist/

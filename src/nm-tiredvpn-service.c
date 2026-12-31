@@ -43,6 +43,8 @@ typedef struct {
 	guint       connect_timeout;/* readiness deadline source id                */
 	guint32     gateway;        /* resolved server IP (network byte order)     */
 	gboolean    reported;       /* TRUE once we sent Ip4Config to NM           */
+	char       *routes;
+	guint32     mtu;
 } NMTiredvpnPluginPrivate;
 
 /* How long to wait for the client to report the tunnel is up before failing.
@@ -154,6 +156,7 @@ send_ip4_config (NMTiredvpnPlugin *self, guint32 local, guint32 gateway)
 	/* Generic config: external gateway (server IP), device, we provide IPv4.
 	 * NM reads the gateway from THIS dict, not the ip4 dict. */
 	g_variant_builder_init (&cfg, G_VARIANT_TYPE_VARDICT);
+	g_variant_builder_add (&cfg, "{sv}", NM_VPN_PLUGIN_CONFIG_MTU, g_variant_new_uint32 (priv->mtu));
 	g_variant_builder_add (&cfg, "{sv}", NM_VPN_PLUGIN_CONFIG_EXT_GATEWAY,
 	                       g_variant_new_uint32 (gateway));
 	g_variant_builder_add (&cfg, "{sv}", NM_VPN_PLUGIN_CONFIG_TUNDEV,
@@ -173,6 +176,28 @@ send_ip4_config (NMTiredvpnPlugin *self, guint32 local, guint32 gateway)
 	                       g_variant_new_uint32 (ptp.s_addr));
 	g_variant_builder_add (&ip4, "{sv}", NM_VPN_PLUGIN_IP4_CONFIG_PREFIX,
 	                       g_variant_new_uint32 (NM_TIREDVPN_LOCAL_PREFIX));
+	if (priv->routes && *priv->routes) {
+		g_auto (GStrv) cidrs = g_strsplit (priv->routes, ",", -1);
+		GVariantBuilder routes;
+		gboolean split = TRUE;
+		g_variant_builder_init (&routes, G_VARIANT_TYPE ("aau"));
+		for (guint i = 0; cidrs[i]; i++) {
+			char *host = g_strstrip (cidrs[i]);
+			char *slash = strchr (host, '/'); /* validated before spawning */
+			*slash = '\0';
+			guint32 prefix = g_ascii_strtoull (slash + 1, NULL, 10);
+			if (prefix == 0) {
+				split = FALSE;
+				continue;
+			}
+			guint32 route[] = { inet_addr (host), prefix, 0, 0 };
+			g_variant_builder_add_value (&routes, g_variant_new_fixed_array (
+			    G_VARIANT_TYPE_UINT32, route, G_N_ELEMENTS (route), sizeof (guint32)));
+		}
+		g_variant_builder_add (&ip4, "{sv}", NM_VPN_PLUGIN_IP4_CONFIG_ROUTES, g_variant_builder_end (&routes));
+		if (split)
+			g_variant_builder_add (&ip4, "{sv}", NM_VPN_PLUGIN_IP4_CONFIG_NEVER_DEFAULT, g_variant_new_boolean (TRUE));
+	}
 	nm_vpn_service_plugin_set_ip4_config (NM_VPN_SERVICE_PLUGIN (self),
 	                                      g_variant_builder_end (&ip4));
 
@@ -300,6 +325,7 @@ child_teardown (NMTiredvpnPlugin *self)
 		priv->tun_fd = -1;
 	}
 	g_clear_pointer (&priv->tun_name, g_free);
+	g_clear_pointer (&priv->routes, g_free);
 	priv->reported = FALSE;
 }
 
@@ -344,13 +370,52 @@ real_connect (NMVpnServicePlugin *plugin, NMConnection *connection, GError **err
 	mtu_str  = nm_setting_vpn_get_data_item (s_vpn, NM_TIREDVPN_KEY_MTU);
 	secret   = nm_setting_vpn_get_secret (s_vpn, NM_TIREDVPN_KEY_SECRET);
 
+	gboolean mega = g_strcmp0 (server, "megaunit") == 0;
+	g_autofree char *env = NULL;
+	if (mega) {
+		/* Only an administrator can provision a UUID-bound authorization.
+		 * Never accept a config path or environment from VPN data. */
+		const char *prefix = "TIREDVPN_SECRET=";
+		const char *uuid = nm_connection_get_uuid (connection);
+		if (!uuid || !g_file_get_contents ("/etc/tiredvpn/megaunit.env", &env, NULL, error))
+			return FALSE;
+		g_strchomp (env);
+		if (!g_str_has_prefix (env, prefix) || !env[strlen (prefix)] || strchr (env, '\n')) {
+			g_set_error_literal (error, NM_TIREDVPN_ERROR, 0, "Invalid Megaunit environment");
+			return FALSE;
+		}
+		const char *key = env + strlen (prefix);
+		const char *gateway = nm_setting_vpn_get_data_item (s_vpn, "gateway");
+		const char *cidrs = nm_setting_vpn_get_data_item (s_vpn, NM_TIREDVPN_KEY_ROUTES);
+		if (!gateway || !cidrs || !*cidrs || !tiredvpn_validate_server (gateway)) {
+			g_set_error_literal (error, NM_TIREDVPN_ERROR, 0, "Invalid Megaunit profile");
+			return FALSE;
+		}
+		g_autofree char *message = g_strdup_printf ("megaunit-v1\n%s\n%s\n%s", uuid, gateway, cidrs);
+		g_autofree char *auth = g_compute_hmac_for_string (G_CHECKSUM_SHA256,
+		    (const guchar *) key, strlen (key), message, -1);
+		if (g_strcmp0 (auth, secret)) {
+			g_set_error_literal (error, NM_TIREDVPN_ERROR, 0, "Reimport Megaunit as administrator");
+			return FALSE;
+		}
+		secret = key;
+		server = nm_setting_vpn_get_data_item (s_vpn, "gateway");
+	}
 	if (!tiredvpn_validate_server (server)) {
 		g_set_error_literal (error, NM_TIREDVPN_ERROR, 0,
 		                     "missing or invalid '" NM_TIREDVPN_KEY_SERVER "' (host:port)");
 		return FALSE;
 	}
-	if (mtu_str && tiredvpn_validate_mtu (mtu_str))
+	const char *routes = nm_setting_vpn_get_data_item (s_vpn, NM_TIREDVPN_KEY_ROUTES);
+	if (!tiredvpn_validate_routes (routes) || !tiredvpn_validate_mtu (mtu_str)) {
+		g_set_error_literal (error, NM_TIREDVPN_ERROR, 0, "Invalid IPv4 routes or MTU");
+		return FALSE;
+	}
+	if (mtu_str && *mtu_str)
 		mtu = (int) g_ascii_strtoll (mtu_str, NULL, 10);
+	priv->mtu = mtu;
+	g_free (priv->routes);
+	priv->routes = g_strdup (routes);
 
 	/* 1. TUN device. */
 	priv->tun_fd = tun_open (NM_TIREDVPN_DEFAULT_TUN, &priv->tun_name, error);
@@ -362,12 +427,13 @@ real_connect (NMVpnServicePlugin *plugin, NMConnection *connection, GError **err
 	g_ptr_array_add (argv, g_strdup (NM_TIREDVPN_BINARY));
 	g_ptr_array_add (argv, g_strdup ("client"));
 	g_ptr_array_add (argv, g_strdup ("-android"));         /* host owns the interface */
+	g_ptr_array_add (argv, g_strdup ("-tun"));
 	g_ptr_array_add (argv, g_strdup ("-tun-fd"));
 	g_ptr_array_add (argv, g_strdup_printf ("%d", priv->tun_fd));
 	g_ptr_array_add (argv, g_strdup ("-tun-name"));
 	g_ptr_array_add (argv, g_strdup (priv->tun_name)); /* kernel-assigned name */
-	g_ptr_array_add (argv, g_strdup ("-server"));
-	g_ptr_array_add (argv, g_strdup (server));
+	g_ptr_array_add (argv, g_strdup (mega ? "-config" : "-server"));
+	g_ptr_array_add (argv, g_strdup (mega ? "/etc/tiredvpn/megaunit.toml" : server));
 	g_ptr_array_add (argv, g_strdup ("-tun-mtu"));
 	g_ptr_array_add (argv, g_strdup_printf ("%d", mtu));
 	if (strategy && *strategy) {

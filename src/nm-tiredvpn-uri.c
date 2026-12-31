@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 
 #include "nm-tiredvpn-uri.h"
+#include "nm-tiredvpn-helpers.h"
 
 #include <string.h>
 
@@ -39,7 +40,7 @@ tiredvpn_uri_parse (const char *uri, GError **error)
 		authority = g_strdup (rest);
 		query = g_strdup ("");
 	}
-	if (!*authority) {
+	if (!tiredvpn_validate_server (authority)) {
 		g_set_error_literal (error, G_URI_ERROR, G_URI_ERROR_BAD_HOST,
 		                     "missing server in tired:// URI");
 		return NULL;
@@ -57,9 +58,14 @@ tiredvpn_uri_parse (const char *uri, GError **error)
 		if (!eq)
 			continue;
 		key = g_strndup (pairs[i], eq - pairs[i]);
+		/* Go url.Values.Encode uses form encoding. Decode + before %2B. */
+		g_strdelimit (eq + 1, "+", ' ');
 		val = g_uri_unescape_string (eq + 1, NULL);
-		if (!val)
-			continue;
+		if (!val || !g_utf8_validate (val, -1, NULL)) {
+			g_set_error_literal (error, G_URI_ERROR, G_URI_ERROR_BAD_QUERY, "Invalid URI encoding");
+			tiredvpn_uri_free (out);
+			return NULL;
+		}
 		if (g_strcmp0 (key, "secret") == 0) {
 			g_free (out->secret);
 			out->secret = g_strdup (val);
@@ -69,6 +75,11 @@ tiredvpn_uri_parse (const char *uri, GError **error)
 			out->strategy = (g_strcmp0 (val, "auto") == 0) ? g_strdup ("") : g_strdup (val);
 		}
 	}
+	if (!out->secret || !*out->secret) {
+		g_set_error_literal (error, G_URI_ERROR, G_URI_ERROR_BAD_QUERY, "Missing shared secret");
+		tiredvpn_uri_free (out);
+		return NULL;
+	}
 	return out;
 }
 
@@ -76,10 +87,10 @@ char *
 tiredvpn_uri_build (const char *server, const char *secret, const char *strategy)
 {
 	g_autofree char *esecret = NULL;
-	const char *strat;
+	g_autofree char *strat = NULL;
 
 	esecret = g_uri_escape_string (secret ? secret : "", NULL, FALSE);
-	strat = (strategy && *strategy) ? strategy : "auto";
+	strat = g_uri_escape_string ((strategy && *strategy) ? strategy : "auto", NULL, FALSE);
 	return g_strdup_printf ("tired://%s?secret=%s&strategy=%s&fallback=true",
 	                        server ? server : "", esecret, strat);
 }
