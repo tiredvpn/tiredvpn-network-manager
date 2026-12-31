@@ -68,5 +68,6 @@ scripts:
   postremove: ./packaging/postremove.sh
 
 rpm:
+  buildhost: localhost
   signature:
     key_file: ${GPG_KEY_FILE}
