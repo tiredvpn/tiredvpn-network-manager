@@ -1,5 +1,5 @@
 option('gnome', type: 'boolean', value: true,
-       description: 'Build the GTK3 GUI editor plugin (GNOME / nm-connection-editor)')
+       description: 'Build the GTK4 and GTK3 GUI editor plugins (GNOME / nm-connection-editor)')
 option('tiredvpn_bin', type: 'string', value: '/usr/bin/tiredvpn',
        description: 'Path to the tiredvpn client binary')
 option('dbus_conf_dir', type: 'string', value: '',

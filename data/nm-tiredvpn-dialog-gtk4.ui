@@ -1,0 +1,19 @@
+<?xml version="1.0"?>
+<interface>
+  <requires lib="gtk" version="4.0"/>
+  <object class="GtkBox" id="tiredvpn_vbox">
+    <property name="orientation">vertical</property>
+    <property name="spacing">8</property>
+    <child><object class="GtkLabel"><property name="xalign">0</property><property name="label" translatable="yes">Gateway</property></object></child>
+    <child><object class="GtkEntry" id="server_entry"><property name="placeholder-text">vpn.example.com:443</property><property name="hexpand">1</property></object></child>
+    <child><object class="GtkLabel"><property name="xalign">0</property><property name="label" translatable="yes">Secret</property></object></child>
+    <child><object class="GtkEntry" id="secret_entry"><property name="visibility">0</property><property name="input-purpose">password</property></object></child>
+    <child><object class="GtkCheckButton" id="show_password_check"><property name="label" translatable="yes">Show secret</property></object></child>
+    <child><object class="GtkLabel"><property name="xalign">0</property><property name="label" translatable="yes">Strategy</property></object></child>
+    <child><object class="GtkEntry" id="strategy_entry"><property name="placeholder-text">auto</property></object></child>
+    <child><object class="GtkLabel"><property name="xalign">0</property><property name="label" translatable="yes">IPv4 routes</property></object></child>
+    <child><object class="GtkEntry" id="routes_entry"><property name="placeholder-text">0.0.0.0/0</property></object></child>
+    <child><object class="GtkLabel"><property name="xalign">0</property><property name="label">MTU</property></object></child>
+    <child><object class="GtkEntry" id="mtu_entry"><property name="placeholder-text">1400</property><property name="input-purpose">digits</property></object></child>
+  </object>
+</interface>

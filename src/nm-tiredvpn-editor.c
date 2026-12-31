@@ -13,6 +13,15 @@
 #include "nm-tiredvpn-service-defines.h"
 #include "nm-tiredvpn-helpers.h"
 
+#if GTK_MAJOR_VERSION >= 4
+#define gtk_entry_get_text(e) gtk_editable_get_text (GTK_EDITABLE (e))
+#define gtk_entry_set_text(e,v) gtk_editable_set_text (GTK_EDITABLE (e), v)
+#define gtk_toggle_button_get_active(b) gtk_check_button_get_active (GTK_CHECK_BUTTON (b))
+#define DIALOG_FILE "nm-tiredvpn-dialog-gtk4.ui"
+#else
+#define DIALOG_FILE "nm-tiredvpn-dialog.ui"
+#endif
+
 #ifndef UIDIR
 #define UIDIR "/usr/share/tiredvpn-network-manager"
 #endif
@@ -84,6 +93,12 @@ load_connection (TiredvpnEditor *self, NMConnection *connection)
 
 	v = nm_setting_vpn_get_data_item (s_vpn, NM_TIREDVPN_KEY_SERVER);
 	if (v) gtk_entry_set_text (entry (priv, "server_entry"), v);
+	if (!g_strcmp0 (v, "megaunit")) {
+		gtk_widget_set_sensitive (GTK_WIDGET (entry (priv, "server_entry")), FALSE);
+		gtk_widget_set_sensitive (GTK_WIDGET (entry (priv, "secret_entry")), FALSE);
+		gtk_widget_set_sensitive (GTK_WIDGET (entry (priv, "routes_entry")), FALSE);
+		gtk_widget_set_sensitive (GTK_WIDGET (gtk_builder_get_object (priv->builder, "show_password_check")), FALSE);
+	}
 
 	v = nm_setting_vpn_get_secret (s_vpn, NM_TIREDVPN_KEY_SECRET);
 	if (v) gtk_entry_set_text (entry (priv, "secret_entry"), v);
@@ -111,7 +126,7 @@ update_connection (NMVpnEditor *editor, NMConnection *connection, GError **error
 	routes   = gtk_entry_get_text (entry (priv, "routes_entry"));
 	mtu      = gtk_entry_get_text (entry (priv, "mtu_entry"));
 
-	if (!tiredvpn_validate_server (server)) {
+	if (g_strcmp0 (server, "megaunit") && !tiredvpn_validate_server (server)) {
 		g_set_error_literal (error, NM_CONNECTION_ERROR,
 		                     NM_CONNECTION_ERROR_INVALID_PROPERTY,
 		                     "Server must be host:port");
@@ -130,7 +145,23 @@ update_connection (NMVpnEditor *editor, NMConnection *connection, GError **error
 		return FALSE;
 	}
 
-	s_vpn = NM_SETTING_VPN (nm_setting_vpn_new ());
+	if (!g_strcmp0 (server, "megaunit")) {
+		NMSettingVpn *existing = nm_connection_get_setting_vpn (connection);
+		if (!existing || g_strcmp0 (nm_setting_vpn_get_data_item (existing, NM_TIREDVPN_KEY_SERVER), server)) {
+			g_set_error_literal (error, NM_CONNECTION_ERROR, NM_CONNECTION_ERROR_INVALID_PROPERTY,
+			                     "Import Megaunit as administrator");
+			return FALSE;
+		}
+	} else if (!*secret) {
+		g_set_error_literal (error, NM_CONNECTION_ERROR, NM_CONNECTION_ERROR_MISSING_PROPERTY,
+		                     "Enter the shared secret");
+		return FALSE;
+	}
+	s_vpn = nm_connection_get_setting_vpn (connection);
+	s_vpn = NM_SETTING_VPN (s_vpn ? nm_setting_duplicate (NM_SETTING (s_vpn)) : nm_setting_vpn_new ());
+	nm_setting_vpn_remove_data_item (s_vpn, NM_TIREDVPN_KEY_STRATEGY);
+	nm_setting_vpn_remove_data_item (s_vpn, NM_TIREDVPN_KEY_ROUTES);
+	nm_setting_vpn_remove_data_item (s_vpn, NM_TIREDVPN_KEY_MTU);
 	g_object_set (s_vpn, NM_SETTING_VPN_SERVICE_TYPE, NM_DBUS_SERVICE_TIREDVPN, NULL);
 
 	nm_setting_vpn_add_data_item (s_vpn, NM_TIREDVPN_KEY_SERVER, server);
@@ -194,7 +225,7 @@ editor_new (NMConnection *connection, GError **error)
 
 	priv->builder = gtk_builder_new ();
 	gtk_builder_set_translation_domain (priv->builder, "tiredvpn-network-manager");
-	ui_path = g_build_filename (UIDIR, "nm-tiredvpn-dialog.ui", NULL);
+	ui_path = g_build_filename (UIDIR, DIALOG_FILE, NULL);
 	if (!gtk_builder_add_from_file (priv->builder, ui_path, error)) {
 		g_object_unref (self);
 		return NULL;
@@ -214,7 +245,7 @@ editor_new (NMConnection *connection, GError **error)
 	for (i = 0; ids[i]; i++) {
 		GtkWidget *w = GTK_WIDGET (gtk_builder_get_object (priv->builder, ids[i]));
 		if (w)
-			g_signal_connect (w, "changed", G_CALLBACK (stuff_changed), self);
+			g_signal_connect_object (w, "changed", G_CALLBACK (stuff_changed), self, 0);
 	}
 
 	{

@@ -46,10 +46,13 @@ tiredvpn_validate_server (const char *value)
 
 	if (!split_host_port (value, &host, &port))
 		return FALSE;
-	if (!port_ok (port))
+	if (!port_ok (port) || strspn (port, "0123456789") != strlen (port))
 		return FALSE;
-	/* host must be non-empty; accept hostnames and IPv4 literals. */
-	return host && *host;
+	if (*host == '[' && g_str_has_suffix (host, "]")) {
+		host[strlen (host) - 1] = '\0';
+		return strchr (host, ':') && g_hostname_is_ip_address (host + 1);
+	}
+	return strspn (host, G_CSET_A_2_Z G_CSET_a_2_z G_CSET_DIGITS "-._") == strlen (host);
 }
 
 gboolean
@@ -84,16 +87,16 @@ tiredvpn_validate_routes (const char *value)
 		long prefix;
 
 		if (!*tok)
-			continue;
+			return FALSE;
 		slash = strchr (tok, '/');
 		if (!slash)
 			return FALSE; /* require explicit CIDR */
 		*slash = '\0';
 		prefix = strtol (slash + 1, &end, 10);
-		if (!end || *end != '\0' || prefix < 0 || prefix > 128)
+		if (!g_ascii_isdigit (slash[1]) || *end || prefix < 0 || prefix > 32)
 			return FALSE;
-		/* leave IP literal validation to the client; just sanity-check chars */
-		if (strspn (tok, "0123456789abcdefABCDEF.:") != strlen (tok))
+		if (strchr (tok, ':') || !g_hostname_is_ip_address (tok) ||
+		    (prefix == 0 && strcmp (tok, "0.0.0.0") != 0))
 			return FALSE;
 	}
 	return TRUE;

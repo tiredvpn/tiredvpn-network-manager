@@ -16,7 +16,7 @@ datadir    = get_option('datadir')
 # /usr/lib/NetworkManager/VPN (arch-independent lib, not libdir/lib64).
 plugindir   = prefix / libdir / 'NetworkManager'
 vpnnamedir  = prefix / 'lib' / 'NetworkManager' / 'VPN'
-uidir       = datadir / meson.project_name()
+uidir       = prefix / datadir / meson.project_name()
 
 dbus_conf_dir = get_option('dbus_conf_dir')
 if dbus_conf_dir == ''
@@ -25,7 +25,7 @@ endif
 
 # Dependencies.
 libnm_dep  = dependency('libnm', version: '>= 1.20')
-gio_dep    = dependency('gio-2.0')
+gio_dep    = dependency('gio-2.0', version: '>= 2.66')
 gmod_dep   = dependency('gmodule-2.0')
 
 common_c_args = [
@@ -76,7 +76,17 @@ if get_option('gnome')
     install: true,
     install_dir: plugindir,
   )
-  install_data('data/nm-tiredvpn-dialog.ui', install_dir: uidir)
+  gtk4_dep = dependency('gtk4')
+  subdir('tests')
+  shared_module('nm-gtk4-vpn-plugin-tiredvpn-editor',
+    ['src/nm-tiredvpn-editor.c'] + common_sources,
+    dependencies: [libnm_dep, gio_dep, gmod_dep, gtk4_dep],
+    include_directories: incdir,
+    c_args: common_c_args,
+    install: true,
+    install_dir: plugindir,
+  )
+  install_data('data/nm-tiredvpn-dialog.ui', 'data/nm-tiredvpn-dialog-gtk4.ui', install_dir: uidir)
 endif
 
 # .name service descriptor (substitutes libexec/plugin paths).

@@ -20,13 +20,13 @@ Three parts:
   shows up in `ps`.
 - `libnm-vpn-plugin-tiredvpn.so` - the core plugin, no GTK. nmcli and NM load it.
   It handles `tired://` import/export.
-- `libnm-vpn-plugin-tiredvpn-editor.so` - the GTK3 form for GNOME Settings and
-  nm-connection-editor. Built only with `-Dgnome=true`.
+- GNOME Settings loads the GTK4 form. The separate GTK3 form supports
+  nm-connection-editor. Build both with `-Dgnome=true`.
 
 ## Install
 
-The package lives in the same TiredVPN repository as the main client. If you
-already added it (via `install.sh`), skip to the install command.
+Download the plugin package for your architecture from GitHub Releases. Add the
+TiredVPN repository for the client dependency if you haven't already done so.
 
 ### Add the repository
 
@@ -57,8 +57,8 @@ EOF
 ### Install the package
 
 ```bash
-sudo apt install tiredvpn-network-manager      # Debian/Ubuntu
-sudo dnf install tiredvpn-network-manager      # Fedora/RHEL
+sudo apt install ./tiredvpn-network-manager_*.deb  # Debian/Ubuntu
+sudo dnf install ./tiredvpn-network-manager-*.rpm  # Fedora/RHEL
 ```
 
 The package pulls in `tiredvpn` and `network-manager`. The GNOME form comes with
@@ -91,7 +91,7 @@ Connection fields:
 
 ## Build from source
 
-Needs `meson`, `libnm-dev`, `libglib2.0-dev`, and for the GUI `libgtk-3-dev`.
+Needs `meson`, `libnm-dev`, GLib 2.66 or later (`libglib2.0-dev`), and for the GUI both `libgtk-3-dev` and `libgtk-4-dev`.
 
 ```bash
 meson setup build -Dgnome=true
@@ -102,12 +102,24 @@ sudo meson install -C build
 `-Dgnome=false` builds only core+service, for servers and headless machines that
 have no GTK. `-Dtiredvpn_bin=/path/to/tiredvpn` changes the client path.
 
-## Status
+## System Megaunit profile
 
-Early release (0.1.x). Working: IPv4 full tunnel, `tired://` import/export, GNOME
-GUI. Next steps live in `docs/plan.md` and the `docs/epic-*.md` files: read the
-real tunnel address over the client control-socket (the MVP uses the default
-10.8.0.2/24 addressing), IPv6, DNS push, per-connection split-tunnel from the UI.
+On a host with an existing `tiredvpn-megaunit` unit, run
+`sudo /usr/bin/python3 -I packaging/import-megaunit.py` from a trusted checkout.
+The helper needs Python 3.11 or later and the system `dbus` module. It reads
+IPv4 split routes from the unit's `-tun-routes` argument without starting it.
+Keep the unit stopped when using NetworkManager.
+
+The client reads `/etc/tiredvpn/megaunit.toml` on each connection. The first
+server must have an IPv4 address. Keep all endpoints outside the split routes.
+The root-owned `megaunit.env` in that directory must contain a single
+`TIREDVPN_SECRET=value` line. Only root should be able to read either file.
+NetworkManager stores a profile token instead of the server keys. Reimport
+after changing the key, gateway or routes. Development profiles from before
+0.2.0 also need reimporting.
+
+The plugin configures IPv4 only. IPv6 traffic can bypass the tunnel. Configure
+DNS in NetworkManager. Exported `tired://` files contain the shared secret.
 
 ## License
 
